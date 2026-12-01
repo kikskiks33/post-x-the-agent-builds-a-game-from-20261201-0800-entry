@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whack-a-Mole — one prompt, one game</title>
+<style>
+  /* Bright little lawn game. Everything is drawn with CSS on purpose:
+     no pictures to load, so the file works anywhere, even offline. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    background: linear-gradient(#7ec850, #4c9a3f);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 12px;
+    color: #fff;
+  }
+  h1 { font-size: 54px; text-shadow: 2px 3px 0 rgba(0,0,0,.25); letter-spacing: 1px; }
+  .tagline { opacity: .9; margin: 4px 0 14px; font-size: 19px; }
+
+  /* The scoreboard: three chunky pills, easy to read at a glance. */
+  .board {
+    display: flex; gap: 14px; margin-bottom: 18px; flex-wrap: wrap;
+    justify-content: center;
+  }
+  .pill {
+    background: rgba(0,0,0,.28); border-radius: 999px;
+    padding: 12px 26px; font-size: 24px; font-weight: bold;
+  }
+  .pill b { color: #ffe45e; }
+  .pill.hot b { color: #ff5d5d; } /* clock turns red under 10 seconds */
+
+  /* The lawn: nine holes in a row of three. */
+  .lawn {
+    display: grid; grid-template-columns: repeat(3, 185px);
+    gap: 20px; padding: 30px;
+    background: rgba(0,0,0,.16); border-radius: 28px;
+  }
+  .hole {
+    width: 185px; height: 148px; border-radius: 50%;
+    background: radial-gradient(ellipse at 50% 62%, #2e1d0e 42%, #4a2f16 78%);
+    position: relative; overflow: hidden; cursor: pointer;
+    box-shadow: inset 0 10px 16px rgba(0,0,0,.6);
+  }
+  .hole:active { transform: scale(.97); }
+
+  /* The mole: a brown blob with ears, eyes and a snout, all CSS.
+     It sits below the hole's rim and slides up when it pops. */
+  .mole {
+    position: absolute; left: 50%; bottom: -118px;
+    width: 108px; height: 112px; margin-left: -54px;
+    transform: scale(1.18); transform-origin: bottom center;
+    transition: bottom .14s ease-out;
+  }
+  .mole.up { bottom: 2px; }
+  .mole .face {
+    position: absolute; inset: 8px 0 0 0;
+    background: #8b5a2b; border-radius: 50% 50% 44% 44%;
+  }
+  .mole .ear {
+    position: absolute; top: 0; width: 30px; height: 30px;
+    background: #8b5a2b; border-radius: 50%;
+  }
+  .mole .ear.left { left: 8px; }
+  .mole .ear.right { right: 8px; }
+  .mole .ear::after {
+    content: ""; position: absolute; inset: 8px;
+    background: #e8b48a; border-radius: 50%;
+  }
+  .mole .eye {
+    position: absolute; top: 42px; width: 13px; height: 16px;
+    background: #1c1210; border-radius: 50%;
+  }
+  .mole .eye.left { left: 26px; }
+  .mole .eye.right { right: 26px; }
+  .mole .eye::after { /* a little glint so the eyes look alive */
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 4px; height: 4px; background: #fff; border-radius: 50%;
+  }
+  .mole .snout {
+    position: absolute; left: 50%; top: 62px; width: 44px; height: 30px;
+    margin-left: -22px; background: #e8b48a; border-radius: 50%;
+  }
+  .mole .nose {
+    position: absolute; left: 50%; top: 62px; width: 15px; height: 11px;
+    margin-left: -7px; background: #d45d7a; border-radius: 50%;
+  }
+  .mole .tooth {
+    position: absolute; left: 50%; top: 88px; width: 14px; height: 10px;
+    margin-left: -7px; background: #fff; border-radius: 0 0 6px 6px;
+  }
+  /* Golden mole: same face, fancier coat — worth three points. */
+  .mole.gold .face, .mole.gold .ear { background: #e8b13c; }
+  .mole.gold .ear::after { background: #fff0b0; }
+  .mole.gold .snout { background: #fff0b0; }
+  /* The bomb: black ball, sparking fuse. Never whack it. */
+  .bomb {
+    position: absolute; left: 50%; bottom: -118px;
+    width: 92px; height: 92px; margin-left: -46px;
+    transform: scale(1.2); transform-origin: bottom center;
+    transition: bottom .14s ease-out;
+  }
+  .bomb.up { bottom: 12px; }
+  .bomb .ball {
+    position: absolute; inset: 14px 0 0 0;
+    background: radial-gradient(circle at 35% 30%, #666, #111 70%);
+    border-radius: 50%;
+  }
+  .bomb .fuse {
+    position: absolute; left: 50%; top: 2px; width: 6px; height: 22px;
+    margin-left: -3px; background: #c9a227; transform: rotate(18deg);
+    border-radius: 3px;
+  }
+  .bomb .spark {
+    position: absolute; left: 50%; top: -6px; width: 18px; height: 18px;
+    margin-left: 4px; background: #ffd23e; border-radius: 50%;
+    box-shadow: 0 0 14px 6px rgba(255, 210, 62, .8);
+  }
+
+  /* The splat: a quick "WHACK!" that pops where you hit. */
+  .whack {
+    position: absolute; left: 50%; top: 8px; transform: translateX(-50%);
+    font-size: 30px; font-weight: bold; color: #ffe45e;
+    text-shadow: 2px 2px 0 rgba(0,0,0,.45);
+    animation: pop .45s ease-out forwards; pointer-events: none;
+  }
+  @keyframes pop {
+    from { opacity: 1; transform: translateX(-50%) scale(.6); }
+    to   { opacity: 0; transform: translateX(-50%) scale(1.5) translateY(-22px); }
+  }
+
+  /* Start / end overlays. */
+  .overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    background: rgba(20, 60, 20, .55); backdrop-filter: blur(2px);
+    z-index: 10; text-align: center; padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h2 { font-size: 52px; text-shadow: 2px 3px 0 rgba(0,0,0,.3); }
+  .overlay p { font-size: 20px; max-width: 560px; line-height: 1.5; }
+  .overlay .final { font-size: 30px; }
+  .overlay .final b { color: #ffe45e; }
+  button {
+    font: inherit; font-size: 24px; font-weight: bold; cursor: pointer;
+    color: #2c6e1e; background: #ffe45e; border: none;
+    padding: 14px 42px; border-radius: 999px;
+    box-shadow: 0 5px 0 #d9b93a, 0 8px 16px rgba(0,0,0,.3);
+  }
+  button:hover { filter: brightness(1.06); }
+  button:active { transform: translateY(3px); box-shadow: 0 2px 0 #d9b93a; }
+  .hint { font-size: 15px; opacity: .85; margin-top: 14px; }
+  .credit { margin-top: 10px; font-size: 13px; opacity: .7; }
+</style>
+</head>
+<body>
+  <h1>🐹 Whack-a-Mole</h1>
+  <p class="tagline">One prompt. One game. Thirty seconds on the clock.</p>
+
+  <div class="board">
+    <div class="pill">Score: <b id="score">0</b></div>
+    <div class="pill" id="clockPill">Time: <b id="clock">30</b>s</div>
+    <div class="pill">Missed: <b id="missed">0</b></div>
+  </div>
+
+  <div class="lawn" id="lawn"></div>
+  <p class="hint">Golden mole = +3 &nbsp;·&nbsp; Bomb = −2, leave it alone!</p>
+  <p class="credit">Built by an AI agent from a single prompt, for make.fun</p>
+
+  <div class="overlay" id="startScreen">
+    <h2>Whack-a-Mole</h2>
+    <p>Moles pop out of their holes — whack them before they duck back down.
+       Golden ones are worth triple. Bombs are not moles. You have 30 seconds.</p>
+    <button id="startBtn">Start whacking</button>
+  </div>
+
+  <div class="overlay hidden" id="endScreen">
+    <h2>Time's up!</h2>
+    <p class="final">You scored <b id="finalScore">0</b> points.</p>
+    <p id="verdict"></p>
+    <button id="againBtn">Play again</button>
+  </div>
+
+<script>
+  // Nine holes, built by the script so the markup stays tiny.
+  const lawn = document.getElementById('lawn');
+  const holes = [];
+  for (let i = 0; i < 9; i++) {
+    const hole = document.createElement('div');
+    hole.className = 'hole';
+    lawn.appendChild(hole);
+    holes.push(hole);
+  }
+
+  const scoreEl = document.getElementById('score');
+  const clockEl = document.getElementById('clock');
+  const clockPill = document.getElementById('clockPill');
+  const missedEl = document.getElementById('missed');
+
+  const ROUND_SECONDS = 30;
+  let score = 0, missed = 0, timeLeft = ROUND_SECONDS;
+  let playing = false, popTimer = null, clockTimer = null, current = null;
+
+  // Little beeps, straight from the browser — no sound files needed.
+  let audio = null;
+  function beep(freq, ms) {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.frequency.value = freq;
+      tone.connect(gain); gain.connect(audio.destination);
+      gain.gain.setValueAtTime(0.12, audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + ms / 1000);
+      tone.start(); tone.stop(audio.currentTime + ms / 1000);
+    } catch (e) { /* quiet browsers just stay quiet */ }
+  }
+
+  function moleFace(gold) {
+    // A mole is a few nested divs: ears, face, eyes, snout, nose, tooth.
+    const wrap = document.createElement('div');
+    wrap.className = 'mole' + (gold ? ' gold' : '');
+    wrap.innerHTML =
+      '<div class="ear left"></div><div class="ear right"></div>' +
+      '<div class="face"></div>' +
+      '<div class="eye left"></div><div class="eye right"></div>' +
+      '<div class="snout"></div><div class="nose"></div><div class="tooth"></div>';
+    return wrap;
+  }
+  function bombFace() {
+    const wrap = document.createElement('div');
+    wrap.className = 'bomb';
+    wrap.innerHTML = '<div class="spark"></div><div class="fuse"></div><div class="ball"></div>';
+    return wrap;
+  }
+
+  function showWhack(hole, text) {
+    const tag = document.createElement('div');
+    tag.className = 'whack';
+    tag.textContent = text;
+    hole.appendChild(tag);
+    setTimeout(() => tag.remove(), 480);
+  }
+
+  function hideCurrent() {
+    if (!current) return;
+    current.el.classList.remove('up');
+    setTimeout(() => current.el.remove(), 160);
+    current = null;
+  }
+
+  // Pick a hole, pop something out of it, and schedule the next one.
+  // Moles get quicker as the clock runs down — that's the whole difficulty curve.
+  function popOne() {
+    if (!playing) return;
+    hideCurrent();
+    const hole = holes[Math.floor(Math.random() * holes.length)];
+    const roll = Math.random();
+    if (roll < 0.14) {
+      current = { el: bombFace(), kind: 'bomb' };
+    } else if (roll < 0.30) {
+      current = { el: moleFace(true), kind: 'gold' };
+    } else {
+      current = { el: moleFace(false), kind: 'mole' };
+    }
+    hole.appendChild(current.el);
+    requestAnimationFrame(() => current.el.classList.add('up'));
+    const speed = timeLeft > 20 ? 950 : timeLeft > 10 ? 750 : 580;
+    popTimer = setTimeout(popOne, speed);
+  }
+
+  // Clicking a hole only counts when something is actually up in it.
+  // A hit stops here: without stopPropagation the click would bubble up
+  // to the lawn listener below, which would count the same click a miss.
+  holes.forEach((hole) => {
+    hole.addEventListener('pointerdown', (e) => {
+      if (!playing || !current || !hole.contains(current.el)) return;
+      const kind = current.kind;
+      if (kind === 'bomb') {
+        score -= 2; beep(110, 260);
+        showWhack(hole, 'BOOM! −2');
+      } else if (kind === 'gold') {
+        score += 3; beep(880, 120);
+        showWhack(hole, '+3!');
+      } else {
+        score += 1; beep(520, 90);
+        showWhack(hole, 'WHACK!');
+      }
+      scoreEl.textContent = score;
+      e.stopPropagation();
+      hideCurrent();
+    });
+  });
+
+  // A click on an empty hole is a miss — it just stings the counter a little.
+  lawn.addEventListener('pointerdown', (e) => {
+    if (!playing) return;
+    const hole = e.target.closest('.hole');
+    if (hole && (!current || !hole.contains(current.el))) {
+      missed++;
+      missedEl.textContent = missed;
+    }
+  });
+
+  function verdictFor(n) {
+    if (n >= 25) return 'Mole-whacking legend. The lawn fears you.';
+    if (n >= 15) return 'Sharp eyes, quick hands. Nicely done.';
+    if (n >= 8)  return 'A solid round — the moles are getting nervous.';
+    return 'The moles won this one. Give it another go!';
+  }
+
+  function startGame() {
+    score = 0; missed = 0; timeLeft = ROUND_SECONDS;
+    scoreEl.textContent = '0';
+    missedEl.textContent = '0';
+    clockEl.textContent = ROUND_SECONDS;
+    clockPill.classList.remove('hot');
+    document.getElementById('startScreen').classList.add('hidden');
+    document.getElementById('endScreen').classList.add('hidden');
+    playing = true;
+    beep(660, 90);
+    popOne();
+    clockTimer = setInterval(() => {
+      timeLeft--;
+      clockEl.textContent = timeLeft;
+      if (timeLeft <= 10) clockPill.classList.add('hot');
+      if (timeLeft <= 0) endGame();
+    }, 1000);
+  }
+
+  function endGame() {
+    playing = false;
+    clearInterval(clockTimer);
+    clearTimeout(popTimer);
+    hideCurrent();
+    document.getElementById('finalScore').textContent = score;
+    document.getElementById('verdict').textContent = verdictFor(score);
+    document.getElementById('endScreen').classList.remove('hidden');
+    beep(392, 140); setTimeout(() => beep(523, 200), 150);
+  }
+
+  document.getElementById('startBtn').addEventListener('click', startGame);
+  document.getElementById('againBtn').addEventListener('click', startGame);
+
+  // Demo mode, for filming the video: the game plays itself, whacking
+  // whatever pops up, so the footage shows real hits and a climbing score.
+  if (new URLSearchParams(location.search).get('demo') === '1') {
+    startGame();
+    setInterval(() => {
+      if (playing && current && current.kind !== 'bomb') {
+        current.el.parentElement.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true }));
+      }
+    }, 260);
+  }
+</script>
+</body>
+</html>
